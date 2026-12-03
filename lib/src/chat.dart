@@ -228,6 +228,15 @@ class VatioChat extends ChangeNotifier {
     await _connect(chat, loadHistory: true);
   }
 
+  /// Switches to the conversation with this id: the `chat_id` a push
+  /// notification carried. It must be this visitor's (see
+  /// [Vatio.conversation]), or this throws `not_found` and leaves the current
+  /// conversation as it was.
+  Future<void> openById(int conversationId) async {
+    final conversation = await vatio.conversation(conversationId, visitorToken: visitorToken);
+    await open(conversation);
+  }
+
   /// Forgets the stored conversation and clears [messages]. The next [send]
   /// starts a new one. Server history is kept.
   void startOver() {

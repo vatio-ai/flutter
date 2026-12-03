@@ -20,7 +20,7 @@ class Vatio {
     http.Client? httpClient,
   }) : _http = httpClient ?? http.Client();
 
-  static const version = '0.2.0';
+  static const version = '0.3.0';
 
   final String workspace;
   final String token;
@@ -65,6 +65,33 @@ class Vatio {
       visitorToken: visitorToken,
     );
     return _decode(() => _list(json).map(_conversationFrom).toList());
+  }
+
+  /// One of this visitor's conversations by its id: the `chat_id` a push
+  /// notification carried about a message the agent wrote first. Open it with
+  /// [VatioChat.open], or call [VatioChat.openById].
+  ///
+  /// Vatio answers only the person it belongs to: pass the same
+  /// [visitorToken] you give [VatioChat] for a conversation they had signed
+  /// in, which works on any device. An anonymous one opens on the install it
+  /// started on. Anything else throws `not_found`: another person's, one in
+  /// another environment and one that does not exist look the same.
+  Future<VatioConversation> conversation(int id, {String? visitorToken}) async {
+    _validateToken();
+    final visitorRef = await _storage(visitorToken).visitorRef();
+    final signedIn = visitorToken != null && visitorToken.isNotEmpty;
+    if (visitorRef == null && !signedIn) {
+      throw VatioException('not_found', 'no conversation $id for this visitor', status: 404);
+    }
+
+    final query = visitorRef == null ? '' : '?visitor_ref=${Uri.encodeComponent(visitorRef)}';
+    final json = await _request(
+      'GET',
+      'chats/$id$query',
+      bearer: token,
+      visitorToken: visitorToken,
+    );
+    return _decode(() => _conversationFrom(json));
   }
 
   // Internals

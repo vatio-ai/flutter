@@ -1,3 +1,15 @@
+## 0.3.0
+
+- `Vatio.conversation(id, visitorToken:)` and `VatioChat.openById(id)` open a
+  conversation by its id, such as the `chat_id` a push notification carried
+  about a message the agent wrote first. Vatio hands it over only to the
+  person it belongs to: their signed token for a conversation they had signed
+  in, on any device, or the install an anonymous one started on. Otherwise
+  they throw `not_found`.
+- With Vatio 0.151.0, `conversations()` also lists a signed-in visitor's
+  conversations the agent started before they answered: `title` is empty, and
+  `preview` is what the agent wrote.
+
 ## 0.2.0
 
 - `VatioMessage.buttons`: the links the agent's reply sends as buttons, each

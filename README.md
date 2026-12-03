@@ -73,6 +73,7 @@ await chat.dismissFeedback();        // or decline it
 await vatio.config();                // agent name, avatar, accent, greeting, suggestions
 await vatio.conversations();         // this visitor's past conversations
 await chat.open(conversation);       // switch to one of them
+await chat.openById(id);             // or to one by id, e.g. a push notification's chat_id
 ```
 
 `VatioChat` notifies its listeners whenever any of that changes, so a
@@ -316,8 +317,8 @@ last 12 hours; after that, `resume()` finds nothing and the next `send` starts
 a new conversation.
 
 Limits are the same as on the web: 4,000 characters per message, and per IP
-and workspace, per minute, 10 conversations started, 30 messages and 60
-configuration reads or conversation lists.
+and workspace, per minute, 10 conversations started, 30 messages, 60
+configuration reads or conversation lists, and 30 conversations opened by id.
 
 ## Errors
 
