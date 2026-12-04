@@ -308,7 +308,7 @@ enum VatioReplyStyle {
   instant,
 }
 
-/// The agent's public branding and the widget copy configured in `vatio.yml`.
+/// The agent's public branding and the widget copy, set in the inbox's Web chat page.
 @immutable
 class VatioConfig {
   const VatioConfig._({

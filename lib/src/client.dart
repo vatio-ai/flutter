@@ -7,10 +7,8 @@ part of '../vatio.dart';
 ///     await chat.send('hola');
 ///
 /// [token] is a publishable token (`vatpub_…`), meant to ship inside your
-/// app. It only works from the origins the token allows: `ios-app://` plus
-/// the bundle id on iOS and macOS, `android-app://` plus the package name on
-/// Android. A `vat_` token is a developer secret and must never ship in an
-/// app.
+/// app, and works from any app. A secret key (`vsk_…`) stays on your server
+/// and must never ship in an app.
 class Vatio {
   Vatio({
     required this.workspace,
@@ -102,7 +100,7 @@ class Vatio {
     if (!token.startsWith('vatpub_')) {
       throw const VatioException(
         'wrong_token_kind',
-        'token must be a publishable token (vatpub_...). A vat_ token is a developer secret and must never ship in an app.',
+        'token must be a publishable token (vatpub_...). A secret key (vsk_) stays on your server and must never ship in an app.',
       );
     }
   }
