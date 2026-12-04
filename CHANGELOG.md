@@ -1,3 +1,11 @@
+## 0.5.0
+
+- A debug build (`flutter run`) sends `Vatio-Debug-Build: 1`, so it talks to
+  the newest version of the agent, the one the team has, with the same
+  publishable key as the release build; its conversations are the team's. A
+  release or profile build talks to the version everyone has, as before. See
+  https://vatio.ai/docs/channels/widget#publishable-keys.
+
 ## 0.4.0
 
 - `VatioMessage.confirmation`: the card a tool declared `approval: {by: contact}`

@@ -20,7 +20,7 @@ class Vatio {
     http.Client? httpClient,
   }) : _http = httpClient ?? http.Client();
 
-  static const version = '0.4.0';
+  static const version = '0.5.0';
 
   final String workspace;
   final String token;
@@ -129,10 +129,14 @@ class Vatio {
 
   Uri _url(String path) => Uri.parse(baseUrl).resolve('api/visitor/v1/${Uri.encodeComponent(workspace)}/$path');
 
+  /// A debug build (`flutter run`) talks to the newest version of the
+  /// agent, the one the team has, with the same publishable key as the
+  /// release build.
   Future<Map<String, String>> _headers(String bearer) async => {
         'Authorization': 'Bearer $bearer',
         'Origin': await _originFor(),
         'Accept': 'application/json',
+        if (kDebugMode) 'Vatio-Debug-Build': '1',
       };
 
   /// [timeout] overrides the usual one for a call that waits on someone

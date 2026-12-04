@@ -26,8 +26,10 @@ add this package and a Flutter chat screen in your app's style. See
 (`vatpub_…`): the Vatio MCP's `get_status` returns it as
 `put_in_the_app.publishable_key`, and the inbox lists the workspace's keys
 under **Settings → API keys**. One key works for debug and release builds and
-from any app or site: there is no list of allowed origins to set. See
-<https://vatio.ai/docs/sdk/flutter>.
+from any app or site: there is no list of allowed origins to set. A debug
+build (`flutter run`) talks to the newest version of the agent, the one your
+team has, and its conversations are your team's; a release build talks to the
+version everyone has. See <https://vatio.ai/docs/sdk/flutter>.
 
 **2. Add the package:**
 
