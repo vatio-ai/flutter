@@ -28,10 +28,13 @@ final class _Feedback extends _CableEvent {
 }
 
 final class _Updated extends _CableEvent {
-  const _Updated(this.id, this.content, this.isMediaLabel);
+  const _Updated(this.id, this.content, this.isMediaLabel, this.confirmation);
   final int id;
   final String content;
   final bool isMediaLabel;
+
+  /// Null when the card did not change.
+  final VatioConfirmation? confirmation;
 }
 
 final class _Closed extends _CableEvent {
@@ -142,6 +145,7 @@ class _Cable {
             update['id'] as int,
             update['content'] as String? ?? '',
             update['content_is_media_label'] as bool? ?? false,
+            _confirmationFrom(update['confirmation']),
           ));
         case 'feedback':
           onEvent(_Feedback(_feedbackFrom(event['feedback'])));

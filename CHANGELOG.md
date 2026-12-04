@@ -1,3 +1,12 @@
+## 0.4.0
+
+- `VatioMessage.confirmation`: the card a tool declared `approval: {by: contact}`
+  puts on the reply that asked for it (`VatioConfirmation`: `text`, `status`,
+  `expiresAt`, `message`, `isOpen`), and `VatioChat.answerConfirmation(id,
+  confirm:)`, the visitor's tap. A card that changes (answered, lapsed) updates
+  its message in place; a voice note's transcript update keeps it. See
+  https://vatio.ai/docs/sdk/flutter#confirmation-cards.
+
 ## 0.3.0
 
 - `Vatio.conversation(id, visitorToken:)` and `VatioChat.openById(id)` open a

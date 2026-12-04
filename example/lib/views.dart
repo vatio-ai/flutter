@@ -109,13 +109,16 @@ class ConversationTab extends StatelessWidget {
                     textAlign: TextAlign.center,
                   ),
                 ),
-              for (final message in chat.messages)
+              for (final message in chat.messages) ...[
                 Bubble(
                   key: ValueKey(message.id),
                   message: message,
                   paints: message.role == VatioRole.assistant && !store.settled.contains(message.id),
                   onFinish: () => store.settle([message]),
                 ),
+                if (message.confirmation case final card?)
+                  ConfirmationCard(key: ValueKey(card.id), chat: chat, confirmation: card),
+              ],
               if (feedback != null && (feedback.isOpen || feedback.rating != null))
                 FeedbackCard(chat: chat, feedback: feedback),
               if (chat.isTyping)
@@ -393,6 +396,81 @@ class _TypewriterTextState extends State<TypewriterText> {
     return GestureDetector(
       onTap: _shown < _length ? _finish : null,
       child: Text(widget.text.characters.take(_shown).toString(), style: widget.style),
+    );
+  }
+}
+
+/// A confirmation card, under the reply that asked for it. The SDK says what
+/// it says and where it stands (`message.confirmation`) and takes the tap
+/// (`answerConfirmation`); the card is yours to design.
+class ConfirmationCard extends StatefulWidget {
+  const ConfirmationCard({super.key, required this.chat, required this.confirmation});
+
+  final VatioChat chat;
+  final VatioConfirmation confirmation;
+
+  @override
+  State<ConfirmationCard> createState() => _ConfirmationCardState();
+}
+
+class _ConfirmationCardState extends State<ConfirmationCard> {
+  bool _sending = false;
+  String? _error;
+
+  Future<void> _answer({required bool confirm}) async {
+    setState(() {
+      _sending = true;
+      _error = null;
+    });
+    try {
+      await widget.chat.answerConfirmation(widget.confirmation.id, confirm: confirm);
+    } on VatioException catch (error) {
+      _error = error.message;
+    }
+    if (mounted) setState(() => _sending = false);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final card = widget.confirmation;
+    final status = switch (card.status) {
+      VatioConfirmationStatus.confirming => 'Confirmando…',
+      VatioConfirmationStatus.confirmed => card.message ?? 'Listo',
+      VatioConfirmationStatus.failed => 'No se pudo hacer',
+      VatioConfirmationStatus.cancelled => 'Cancelado',
+      VatioConfirmationStatus.pending || VatioConfirmationStatus.expired => 'Se venció sin respuesta',
+      VatioConfirmationStatus.other => 'Ya no está abierta',
+    };
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(12),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(card.text, style: const TextStyle(fontWeight: FontWeight.w600)),
+            const SizedBox(height: 8),
+            if (card.isOpen)
+              Row(children: [
+                Expanded(
+                  child: OutlinedButton(
+                    onPressed: _sending ? null : () => _answer(confirm: false),
+                    child: const Text('Cancelar'),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: FilledButton(
+                    onPressed: _sending ? null : () => _answer(confirm: true),
+                    child: const Text('Confirmar'),
+                  ),
+                ),
+              ])
+            else
+              Text(status, style: Theme.of(context).textTheme.bodySmall),
+            if (_error case final error?) Text(error, style: TextStyle(color: Theme.of(context).colorScheme.error)),
+          ],
+        ),
+      ),
     );
   }
 }

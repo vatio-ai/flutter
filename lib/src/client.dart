@@ -20,7 +20,7 @@ class Vatio {
     http.Client? httpClient,
   }) : _http = httpClient ?? http.Client();
 
-  static const version = '0.3.0';
+  static const version = '0.4.0';
 
   final String workspace;
   final String token;
@@ -135,12 +135,16 @@ class Vatio {
         'Accept': 'application/json',
       };
 
+  /// [timeout] overrides the usual one for a call that waits on someone
+  /// else; a status in [accepting] returns its body instead of throwing.
   Future<_Json> _request(
     String method,
     String path, {
     required String bearer,
     Map<String, Object?>? body,
     String? visitorToken,
+    Duration timeout = _timeout,
+    Set<int> accepting = const {},
   }) async {
     final request = http.Request(method, _url(path))..headers.addAll(await _headers(bearer));
     if (visitorToken != null && visitorToken.isNotEmpty) request.headers['Vatio-Visitor-Token'] = visitorToken;
@@ -148,7 +152,7 @@ class Vatio {
       request.headers['Content-Type'] = 'application/json';
       request.body = jsonEncode(body);
     }
-    return _send(request);
+    return _send(request, timeout: timeout, accepting: accepting);
   }
 
   /// multipart/form-data: `content` and one `files[]` part per upload.
@@ -169,10 +173,10 @@ class Vatio {
     return _send(request);
   }
 
-  Future<_Json> _send(http.BaseRequest request) async {
+  Future<_Json> _send(http.BaseRequest request, {Duration timeout = _timeout, Set<int> accepting = const {}}) async {
     final http.Response response;
     try {
-      response = await http.Response.fromStream(await _http.send(request).timeout(_timeout)).timeout(_timeout);
+      response = await http.Response.fromStream(await _http.send(request).timeout(timeout)).timeout(timeout);
     } on Exception catch (error) {
       throw VatioException('network_error', '$error');
     }
@@ -186,7 +190,7 @@ class Vatio {
     }
 
     final status = response.statusCode;
-    if (status < 200 || status >= 300) {
+    if ((status < 200 || status >= 300) && !accepting.contains(status)) {
       final code = json?['error'] is String ? json!['error'] as String : null;
       final description = json?['error_description'] is String ? json!['error_description'] as String : null;
       throw VatioException(code ?? 'request_failed', description ?? code ?? 'request failed with $status',

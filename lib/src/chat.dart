@@ -100,6 +100,8 @@ class VatioChat extends ChangeNotifier {
   static const _pollInterval = Duration(milliseconds: 1500);
   static const _pollWindow = Duration(seconds: 45);
   static const _subscribeTimeout = Duration(seconds: 10);
+  // A tap waits for the business's backend, which may take its 30 seconds.
+  static const _confirmationTimeout = Duration(seconds: 90);
 
   // Public surface
 
@@ -213,6 +215,43 @@ class VatioChat extends ChangeNotifier {
 
   /// Declines the feedback moment; it is not offered again.
   Future<void> dismissFeedback() => _answerFeedback(dismiss: true);
+
+  /// The visitor's tap on a confirmation card ([VatioMessage.confirmation]):
+  /// [confirm] true has the agent do it, false not. Returns the card as it now
+  /// is, once the business's backend answered, which can take half a minute --
+  /// also when it was already answered or had lapsed, so draw its status
+  /// either way. The message in [messages] takes the new card, and the agent's
+  /// reply about it arrives as a new message. Throws a [VatioException]:
+  /// `not_found`, `rate_limited`, `network_error`, ….
+  Future<VatioConfirmation> answerConfirmation(String id, {required bool confirm}) async {
+    final chat = _current;
+    if (chat == null) {
+      throw const VatioException('no_conversation', 'there is no conversation');
+    }
+    final json = await vatio._request(
+      'POST',
+      'chats/${chat.chatId}/confirmations/${Uri.encodeComponent(id)}',
+      bearer: chat.chatToken,
+      body: {'answer': confirm ? 'confirm' : 'cancel'},
+      timeout: _confirmationTimeout,
+      // Already answered or lapsed: the card as it is.
+      accepting: const {409},
+    );
+    final card = _decode(() => _confirmationFrom(json['confirmation']));
+    if (card == null) {
+      final error = json['error'];
+      final description = json['error_description'];
+      throw VatioException(error is String ? error : 'invalid_response',
+          description is String ? description : 'unexpected response from Vatio');
+    }
+    if (_current?.chatId == chat.chatId) {
+      _show(card);
+      // Without a socket, nothing else brings the agent's reply about it.
+      if (!_subscribed) _pollFor(_pollWindow);
+      _notify();
+    }
+    return card;
+  }
 
   /// Switches to one of the visitor's past conversations, from
   /// [Vatio.conversations]. It becomes the stored one, so [resume] returns to
@@ -425,22 +464,14 @@ class VatioChat extends ChangeNotifier {
       case _Feedback(:final feedback):
         _feedback = feedback;
 
-      case _Updated(:final id, :final content, :final isMediaLabel):
-        // A voice note's transcript, in where the "Audio" label stood.
+      case _Updated(:final id, :final content, :final isMediaLabel, :final confirmation):
+        // A voice note's transcript, in where the "Audio" label stood, or a
+        // confirmation card that changed. A transcript leaves the card.
         final index = _messages.indexWhere((message) => message.id == id);
         if (index < 0) return;
-        final old = _messages[index];
         _messages = List.unmodifiable([
           ..._messages.take(index),
-          VatioMessage(
-            id: old.id,
-            role: old.role,
-            content: content,
-            createdAt: old.createdAt,
-            attachments: old.attachments,
-            isMediaLabel: isMediaLabel,
-            buttons: old.buttons,
-          ),
+          _messages[index]._with(content: content, isMediaLabel: isMediaLabel, confirmation: confirmation),
           ..._messages.skip(index + 1),
         ]);
 
@@ -593,12 +624,32 @@ class VatioChat extends ChangeNotifier {
     _messages = List.unmodifiable(rest..sort(_order));
   }
 
+  // The card as it now is, on the message that carries it.
+  void _show(VatioConfirmation card) {
+    final index = _messages.indexWhere((message) => message.confirmation?.id == card.id);
+    if (index < 0 || _messages[index].confirmation == card) return;
+    _messages = List.unmodifiable([
+      ..._messages.take(index),
+      _messages[index]._with(confirmation: card),
+      ..._messages.skip(index + 1),
+    ]);
+  }
+
   void _merge(List<VatioMessage> incoming) {
     if (incoming.isEmpty) return;
     final messages = [..._messages];
     final known = {for (final message in messages) message.id};
     for (final message in incoming) {
-      if (known.contains(message.id)) continue;
+      if (known.contains(message.id)) {
+        // History loaded again (a resume after close()) brings a card
+        // answered or lapsed since.
+        final card = message.confirmation;
+        final index = messages.indexWhere((other) => other.id == message.id);
+        if (card != null && index >= 0 && messages[index].confirmation != card) {
+          messages[index] = messages[index]._with(confirmation: card);
+        }
+        continue;
+      }
       // A resync can return the visitor's message before `send` hears back:
       // it replaces the pending copy instead of doubling it.
       if (message.role == VatioRole.user) {

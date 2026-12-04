@@ -21,6 +21,7 @@ class VatioMessage {
     this.attachments = const [],
     this.isMediaLabel = false,
     this.buttons = const [],
+    this.confirmation,
   });
 
   /// Server id. Negative while [isPending], because the server has not
@@ -49,6 +50,11 @@ class VatioMessage {
   /// [textWithoutButtons] and a button per entry under it.
   final List<VatioButton> buttons;
 
+  /// A card asking the visitor to confirm what the agent is about to do for
+  /// them, on the reply that asked for it; null on every other message. Only
+  /// their tap answers it: [VatioChat.answerConfirmation].
+  final VatioConfirmation? confirmation;
+
   bool get isFromVisitor => role == VatioRole.user;
 
   /// [content] without the links its buttons carry, for the text above the
@@ -68,11 +74,24 @@ class VatioMessage {
       other.isPending == isPending &&
       listEquals(other.attachments, attachments) &&
       other.isMediaLabel == isMediaLabel &&
-      listEquals(other.buttons, buttons);
+      listEquals(other.buttons, buttons) &&
+      other.confirmation == confirmation;
 
   @override
-  int get hashCode => Object.hash(
-      id, role, content, createdAt, isPending, Object.hashAll(attachments), isMediaLabel, Object.hashAll(buttons));
+  int get hashCode => Object.hash(id, role, content, createdAt, isPending, Object.hashAll(attachments), isMediaLabel,
+      Object.hashAll(buttons), confirmation);
+
+  VatioMessage _with({String? content, bool? isMediaLabel, VatioConfirmation? confirmation}) => VatioMessage(
+        id: id,
+        role: role,
+        content: content ?? this.content,
+        createdAt: createdAt,
+        isPending: isPending,
+        attachments: attachments,
+        isMediaLabel: isMediaLabel ?? this.isMediaLabel,
+        buttons: buttons,
+        confirmation: confirmation ?? this.confirmation,
+      );
 
   @override
   String toString() => 'VatioMessage($id, ${role.name}${isPending ? ', pending' : ''}: $content)';
@@ -100,6 +119,87 @@ class VatioButton {
 
   @override
   int get hashCode => Object.hash(type, title, url);
+}
+
+/// What a [VatioConfirmation] is doing.
+enum VatioConfirmationStatus {
+  /// Waiting for the tap: draw Confirm and Cancel while
+  /// [VatioConfirmation.expiresAt] is ahead.
+  pending,
+
+  /// Confirm was tapped and the call is out.
+  confirming,
+
+  /// Done. [VatioConfirmation.message] has the business's own words, when it
+  /// gave any.
+  confirmed,
+
+  /// Confirm was tapped and it could not be done.
+  failed,
+
+  /// Cancel was tapped, or the agent called it off.
+  cancelled,
+
+  /// Nobody tapped it in time.
+  expired,
+
+  /// A status this SDK version does not know yet. Treat it as closed.
+  other,
+}
+
+/// A card asking the visitor to confirm something the agent is about to do
+/// for them (book, pay, cancel), from a tool that waits for their own yes.
+/// Draw [text] with Confirm and Cancel while [isOpen], and its [status]
+/// otherwise. Only the visitor's tap answers it, with
+/// [VatioChat.answerConfirmation]: the agent cannot, and a "yes" typed in the
+/// chat does not.
+@immutable
+class VatioConfirmation {
+  const VatioConfirmation({
+    required this.id,
+    required this.status,
+    required this.text,
+    this.expiresAt,
+    this.answeredAt,
+    this.message,
+  });
+
+  final String id;
+  final VatioConfirmationStatus status;
+
+  /// What it will do, in the business's own words or the tool's.
+  final String text;
+
+  /// When it lapses unanswered; null when it does not.
+  final DateTime? expiresAt;
+  final DateTime? answeredAt;
+
+  /// What came of it, in the business's own words, once
+  /// [VatioConfirmationStatus.confirmed]; null otherwise. The agent's reply
+  /// about it arrives as a message either way.
+  final String? message;
+
+  /// Still takes a tap: pending, and not past [expiresAt].
+  bool get isOpen {
+    final expiresAt = this.expiresAt;
+    return status == VatioConfirmationStatus.pending && (expiresAt == null || expiresAt.isAfter(DateTime.now()));
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      other is VatioConfirmation &&
+      other.id == id &&
+      other.status == status &&
+      other.text == text &&
+      other.expiresAt == expiresAt &&
+      other.answeredAt == answeredAt &&
+      other.message == message;
+
+  @override
+  int get hashCode => Object.hash(id, status, text, expiresAt, answeredAt, message);
+
+  @override
+  String toString() => 'VatioConfirmation($id, ${status.name}: $text)';
 }
 
 final _leftover = RegExp(r'^[\s\p{P}\p{S}]*$', unicode: true);
@@ -366,7 +466,24 @@ VatioMessage _messageFrom(_Json json) => VatioMessage(
       attachments: (json['attachments'] as List? ?? const []).cast<_Json>().map(_attachmentFrom).toList(),
       isMediaLabel: json['content_is_media_label'] as bool? ?? false,
       buttons: (json['buttons'] as List? ?? const []).cast<_Json>().map(_buttonFrom).nonNulls.toList(),
+      confirmation: _confirmationFrom(json['confirmation']),
     );
+
+// Null without an id, so a card of a shape this version cannot read leaves its
+// message alone.
+VatioConfirmation? _confirmationFrom(Object? raw) {
+  if (raw is! _Json) return null;
+  final id = raw['id'];
+  if (id is! String) return null;
+  return VatioConfirmation(
+    id: id,
+    status: VatioConfirmationStatus.values.asNameMap()[raw['status']] ?? VatioConfirmationStatus.other,
+    text: raw['text'] as String? ?? '',
+    expiresAt: _parseDate(raw['expires_at']),
+    answeredAt: _parseDate(raw['answered_at']),
+    message: raw['message'] as String?,
+  );
+}
 
 VatioButton? _buttonFrom(_Json json) {
   final title = json['title'] as String?;
