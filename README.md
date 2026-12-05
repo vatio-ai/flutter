@@ -72,6 +72,7 @@ chat.dispose();                      // for good
 await chat.rate(VatioRating.good);   // answer it: good neutral bad (+ comment:)
 await chat.dismissFeedback();        // or decline it
 await chat.answerConfirmation(card.id, confirm: true);   // the tap on a message.confirmation card
+await chat.tap(button);              // the tap on an option: a reply button, in message.buttons or a card
 
 await vatio.config();                // agent name, avatar, accent, greeting, suggestions
 await vatio.conversations();         // this visitor's past conversations

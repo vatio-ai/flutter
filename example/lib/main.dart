@@ -160,11 +160,16 @@ class ChatStore extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> send(String text, {List<VatioUpload> attachments = const []}) async {
+  Future<void> send(String text, {List<VatioUpload> attachments = const []}) =>
+      _sending(() => chat.send(text, attachments: attachments));
+
+  Future<void> tap(VatioButton button) => _sending(() => chat.tap(button));
+
+  Future<void> _sending(Future<void> Function() call) async {
     sendError = null;
     notifyListeners();
     try {
-      await chat.send(text, attachments: attachments);
+      await call();
     } on VatioException catch (error) {
       sendError = '${error.code}: ${error.message}';
       notifyListeners();

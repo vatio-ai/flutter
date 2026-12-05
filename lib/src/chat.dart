@@ -173,39 +173,44 @@ class VatioChat extends ChangeNotifier {
       ],
       isMediaLabel: content.isEmpty,
     );
-    _messages = List.unmodifiable([..._messages, pending]);
-    _lastError = null;
-    _notify();
-
-    try {
-      final chat = await _ensureStarted(createIfMissing: true);
-      await _ready();
-
+    await _deliver(pending, createIfMissing: true, (chat) {
       final path = 'chats/${chat.chatId}/messages';
-      final json = attachments.isEmpty
-          ? await vatio._request('POST', path, bearer: chat.chatToken, body: {'content': content})
-          : await vatio._upload(path, bearer: chat.chatToken, content: content, files: attachments);
+      return attachments.isEmpty
+          ? vatio._request('POST', path, bearer: chat.chatToken, body: {'content': content})
+          : vatio._upload(path, bearer: chat.chatToken, content: content, files: attachments);
+    });
+  }
 
-      VatioMessage? stored;
-      int? id;
-      try {
-        final message = json['message'];
-        stored = message is _Json ? _messageFrom(message) : null;
-        id = json['user_message_id'] as int?;
-      } on TypeError {
-        // Stays pending under its own id; the socket or a resync brings the
-        // stored copy.
-      }
-      _confirm(pending, stored, id);
-      // Writing again moves the conversation on, and the moment with it.
-      if (_feedback?.rating == null) _feedback = null;
-      if (!_subscribed) _pollFor(_pollWindow);
-      _notify();
-    } catch (_) {
-      _messages = List.unmodifiable(_messages.where((message) => message.id != pending.id));
-      _notify();
-      rethrow;
+  /// The visitor's tap on an option under a reply: a button that
+  /// [VatioButton.isReply], from [VatioMessage.buttons] or a card's
+  /// [VatioCard.button]. It goes out as the visitor saying the option's
+  /// title, and the agent gets the option's id with it. Like [send], it is in
+  /// [messages] at once, pending, with [VatioMessage.buttonId] set, and the
+  /// reply follows.
+  ///
+  /// A `url` button is not tapped here: open its url. Throws a
+  /// [VatioException]: `invalid_button` for a button that is not an option,
+  /// `unknown_button` for one the conversation's latest replies do not offer,
+  /// `no_conversation`, `rate_limited`, `network_error`, …; on failure the
+  /// pending message is removed.
+  Future<void> tap(VatioButton button) async {
+    final id = button.id;
+    if (!button.isReply || id == null) {
+      throw const VatioException('invalid_button', "tap takes a reply button; open a url button's url");
     }
+    final pending = VatioMessage(
+      id: _nextPendingId--,
+      role: VatioRole.user,
+      content: button.title,
+      createdAt: DateTime.now(),
+      isPending: true,
+      buttonId: id,
+    );
+    // An option belongs to a conversation that has replies: a tap reopens the
+    // stored one, and never starts a new one.
+    await _deliver(pending, createIfMissing: false, (chat) {
+      return vatio._request('POST', 'chats/${chat.chatId}/messages', bearer: chat.chatToken, body: {'button_id': id});
+    });
   }
 
   /// Answers the feedback moment. [comment] (up to 2,000 characters) is
@@ -302,6 +307,44 @@ class VatioChat extends ChangeNotifier {
     _disposed = true;
     _disconnect();
     super.dispose();
+  }
+
+  // Sending
+
+  // What send and tap share: the pending message on screen at once, the post
+  // once the subscription is live (a reply published before it is a reply
+  // nobody hears), and the stored copy in its place.
+  Future<void> _deliver(VatioMessage pending, Future<_Json> Function(_StoredChat chat) post,
+      {required bool createIfMissing}) async {
+    _messages = List.unmodifiable([..._messages, pending]);
+    _lastError = null;
+    _notify();
+
+    try {
+      final chat = await _ensureStarted(createIfMissing: createIfMissing);
+      await _ready();
+      final json = await post(chat);
+
+      VatioMessage? stored;
+      int? id;
+      try {
+        final message = json['message'];
+        stored = message is _Json ? _messageFrom(message) : null;
+        id = json['user_message_id'] as int?;
+      } on TypeError {
+        // Stays pending under its own id; the socket or a resync brings the
+        // stored copy.
+      }
+      _confirm(pending, stored, id);
+      // Writing again moves the conversation on, and the moment with it.
+      if (_feedback?.rating == null) _feedback = null;
+      if (!_subscribed) _pollFor(_pollWindow);
+      _notify();
+    } catch (_) {
+      _messages = List.unmodifiable(_messages.where((message) => message.id != pending.id));
+      _notify();
+      rethrow;
+    }
   }
 
   // Starting
@@ -466,7 +509,8 @@ class VatioChat extends ChangeNotifier {
 
       case _Updated(:final id, :final content, :final isMediaLabel, :final confirmation):
         // A voice note's transcript, in where the "Audio" label stood, or a
-        // confirmation card that changed. A transcript leaves the card.
+        // confirmation card that changed. A transcript leaves the card, and
+        // the message keeps its buttons and cards either way.
         final index = _messages.indexWhere((message) => message.id == id);
         if (index < 0) return;
         _messages = List.unmodifiable([
@@ -619,6 +663,7 @@ class VatioChat extends ChangeNotifier {
           createdAt: pending.createdAt,
           attachments: pending.attachments,
           isMediaLabel: pending.isMediaLabel,
+          buttonId: pending.buttonId,
         ));
     _lastMessageId = math.max(_lastMessageId, confirmedId);
     _messages = List.unmodifiable(rest..sort(_order));

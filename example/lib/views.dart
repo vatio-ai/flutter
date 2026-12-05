@@ -109,13 +109,18 @@ class ConversationTab extends StatelessWidget {
                     textAlign: TextAlign.center,
                   ),
                 ),
-              for (final message in chat.messages) ...[
+              for (final (index, message) in chat.messages.indexed) ...[
                 Bubble(
                   key: ValueKey(message.id),
                   message: message,
                   paints: message.role == VatioRole.assistant && !store.settled.contains(message.id),
                   onFinish: () => store.settle([message]),
+                  // Options take a tap only on the latest message: a tap, or
+                  // anything said after, moves the conversation past them.
+                  onTap: index == chat.messages.length - 1 ? store.tap : null,
                 ),
+                if (message.cards.isNotEmpty)
+                  CardRow(cards: message.cards, onTap: index == chat.messages.length - 1 ? store.tap : null),
                 if (message.confirmation case final card?)
                   ConfirmationCard(key: ValueKey(card.id), chat: chat, confirmation: card),
               ],
@@ -160,17 +165,22 @@ class ConversationTab extends StatelessWidget {
 }
 
 class Bubble extends StatelessWidget {
-  const Bubble({super.key, required this.message, this.paints = false, this.onFinish});
+  const Bubble({super.key, required this.message, this.paints = false, this.onFinish, this.onTap});
 
   final VatioMessage message;
   final bool paints;
   final VoidCallback? onFinish;
+
+  /// Sends an option's tap; null once the options no longer take one.
+  final ValueChanged<VatioButton>? onTap;
 
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
     final mine = message.isFromVisitor;
     final foreground = mine ? colors.onPrimary : colors.onSurface;
+    final onTap = this.onTap;
+    final options = message.buttons.where((button) => button.isReply).toList();
     return Align(
       alignment: mine ? Alignment.centerRight : Alignment.centerLeft,
       child: ConstrainedBox(
@@ -219,8 +229,95 @@ class Bubble extends StatelessWidget {
                   label: Text(button.title),
                 ),
               ),
+            // The options a tool returned are chips under the bubble, and
+            // come out of the text above too. A tap sends one as the
+            // visitor's message.
+            if (options.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.only(top: 6),
+                child: Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: [
+                    for (final button in options)
+                      ActionChip(
+                        label: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(button.title),
+                            if (button.description case final description?)
+                              Text(description, style: Theme.of(context).textTheme.labelSmall),
+                          ],
+                        ),
+                        onPressed: onTap == null ? null : () => onTap(button),
+                      ),
+                  ],
+                ),
+              ),
           ],
         ),
+      ),
+    );
+  }
+}
+
+/// The cards a reply shows, side by side in a row that scrolls: picture,
+/// title, text and button. A link opens; an option is tapped like the chips
+/// under a bubble.
+class CardRow extends StatelessWidget {
+  const CardRow({super.key, required this.cards, this.onTap});
+
+  final List<VatioCard> cards;
+
+  /// Sends an option's tap; null once the options no longer take one.
+  final ValueChanged<VatioButton>? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final onTap = this.onTap;
+    return SingleChildScrollView(
+      scrollDirection: Axis.horizontal,
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          for (final card in cards)
+            SizedBox(
+              width: 220,
+              child: Card(
+                clipBehavior: Clip.antiAlias,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (card.image case final image?)
+                      Image.network(image.toString(), height: 120, width: double.infinity, fit: BoxFit.cover),
+                    Padding(
+                      padding: const EdgeInsets.all(12),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(card.title, style: const TextStyle(fontWeight: FontWeight.w600)),
+                          if (card.text case final text?) Text(text, style: Theme.of(context).textTheme.bodySmall),
+                          if (card.button case final button? when button.isReply || button.type == 'url')
+                            Padding(
+                              padding: const EdgeInsets.only(top: 8),
+                              child: OutlinedButton(
+                                onPressed: button.isReply
+                                    ? (onTap == null ? null : () => onTap(button))
+                                    : () => launchUrl(Uri.parse(button.url)),
+                                child: Text(button.title),
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+        ],
       ),
     );
   }

@@ -21,6 +21,8 @@ class VatioMessage {
     this.attachments = const [],
     this.isMediaLabel = false,
     this.buttons = const [],
+    this.cards = const [],
+    this.buttonId,
     this.confirmation,
   });
 
@@ -45,10 +47,21 @@ class VatioMessage {
   /// just a file: draw the attachment, not the word.
   final bool isMediaLabel;
 
-  /// Links the agent's reply sends as buttons. [content] still has each one
-  /// as the agent wrote it, for a client that draws none: to draw them, show
-  /// [textWithoutButtons] and a button per entry under it.
+  /// What the agent's reply puts under its text: one link (type `url`), or up
+  /// to ten options to tap (type `reply`, [VatioButton.isReply]). [content]
+  /// still names each one as the agent wrote it, for a client that draws none:
+  /// to draw them, show [textWithoutButtons] and a button per entry under it,
+  /// and send an option's tap with [VatioChat.tap].
   final List<VatioButton> buttons;
+
+  /// Cards the reply shows, two to ten, to draw side by side. Each card's
+  /// title is still a line of [content], which [textWithoutButtons] leaves
+  /// out. Empty on every other message, and from a server that sends none.
+  final List<VatioCard> cards;
+
+  /// On the visitor's own message that was a tap ([VatioChat.tap]): the
+  /// option's [VatioButton.id]. Null on every other message.
+  final String? buttonId;
 
   /// A card asking the visitor to confirm what the agent is about to do for
   /// them, on the reply that asked for it; null on every other message. Only
@@ -57,12 +70,32 @@ class VatioMessage {
 
   bool get isFromVisitor => role == VatioRole.user;
 
-  /// [content] without the links its buttons carry, for the text above the
-  /// buttons. A link on a line of its own takes the line with it, one inside
-  /// a sentence leaves its words: how Vatio takes it out of a WhatsApp
-  /// message.
-  String get textWithoutButtons =>
-      buttons.where((button) => button._isLink).fold(content, (text, button) => _withoutLink(text, button.url));
+  /// [content] without what its buttons and cards draw, for the text above
+  /// them: a button's link (a link on a line of its own takes the line with
+  /// it, one inside a sentence leaves its words), and the lines that name an
+  /// option or a card. How Vatio takes them out of a WhatsApp message.
+  String get textWithoutButtons {
+    final linked =
+        buttons.where((button) => button._isLink).fold(content, (text, button) => _withoutLink(text, button.url));
+    final titles = {
+      for (final title in [
+        for (final button in buttons)
+          if (button.isReply) button.title,
+        for (final card in cards) card.title,
+      ])
+        if (title.trim().isNotEmpty) _plainLine(title),
+    };
+    if (titles.isEmpty) return linked;
+    return linked
+        .split('\n')
+        .where((line) {
+          final plain = _plainLine(line);
+          return plain.isEmpty || !titles.contains(plain);
+        })
+        .join('\n')
+        .replaceAll(RegExp(r'\n{3,}'), '\n\n')
+        .trim();
+  }
 
   @override
   bool operator ==(Object other) =>
@@ -75,11 +108,13 @@ class VatioMessage {
       listEquals(other.attachments, attachments) &&
       other.isMediaLabel == isMediaLabel &&
       listEquals(other.buttons, buttons) &&
+      listEquals(other.cards, cards) &&
+      other.buttonId == buttonId &&
       other.confirmation == confirmation;
 
   @override
   int get hashCode => Object.hash(id, role, content, createdAt, isPending, Object.hashAll(attachments), isMediaLabel,
-      Object.hashAll(buttons), confirmation);
+      Object.hashAll(buttons), Object.hashAll(cards), buttonId, confirmation);
 
   VatioMessage _with({String? content, bool? isMediaLabel, VatioConfirmation? confirmation}) => VatioMessage(
         id: id,
@@ -90,6 +125,8 @@ class VatioMessage {
         attachments: attachments,
         isMediaLabel: isMediaLabel ?? this.isMediaLabel,
         buttons: buttons,
+        cards: cards,
+        buttonId: buttonId,
         confirmation: confirmation ?? this.confirmation,
       );
 
@@ -97,28 +134,88 @@ class VatioMessage {
   String toString() => 'VatioMessage($id, ${role.name}${isPending ? ', pending' : ''}: $content)';
 }
 
-/// A link the reply sends as a button.
+/// A button a reply puts under its text, or on one of its cards. [type] says
+/// what it does:
+///
+/// - `url` opens [url].
+/// - `reply` is an option a tool returned: [VatioChat.tap] sends it, as the
+///   visitor saying [title], and the agent gets its [id] with it.
+///
+/// Skip a button whose type you do not know.
 @immutable
 class VatioButton {
-  const VatioButton({this.type = 'url', required this.title, required this.url});
+  const VatioButton({this.type = 'url', required this.title, this.url = '', this.id, this.description});
 
-  /// `url` today. Skip a button whose type you do not know.
+  /// `url` or `reply`. Skip a button whose type you do not know.
   final String type;
 
   /// What the button says, in the visitor's language.
   final String title;
 
-  /// Where it goes, for a `url` button.
+  /// Where it goes, for a `url` button. Empty for a `reply` button: it stays a
+  /// [String] so that code written when every button was a link still builds.
   final String url;
+
+  /// The option's id, for a `reply` button: what the agent gets with the tap.
+  /// Null for a `url` button.
+  final String? id;
+
+  /// A line to draw under a `reply` button's [title], when the tool gave one.
+  final String? description;
+
+  /// An option to send with [VatioChat.tap]: a `reply` button, with its [id].
+  bool get isReply => type == 'reply' && (id?.isNotEmpty ?? false);
 
   bool get _isLink => type == 'url' && RegExp(r'^https?://', caseSensitive: false).hasMatch(url);
 
   @override
   bool operator ==(Object other) =>
-      other is VatioButton && other.type == type && other.title == title && other.url == url;
+      other is VatioButton &&
+      other.type == type &&
+      other.title == title &&
+      other.url == url &&
+      other.id == id &&
+      other.description == description;
 
   @override
-  int get hashCode => Object.hash(type, title, url);
+  int get hashCode => Object.hash(type, title, url, id, description);
+
+  @override
+  String toString() => 'VatioButton($type: $title)';
+}
+
+/// A card a reply shows, from a tool: draw a message's [VatioMessage.cards]
+/// side by side, each with its [image], [title], [text] and [button]. A card
+/// without a picture is still a card.
+@immutable
+class VatioCard {
+  const VatioCard({required this.title, this.text, this.image, this.button});
+
+  final String title;
+
+  /// A short text under the title; null when there is none.
+  final String? text;
+
+  /// The picture, an https URL; null when there is none.
+  final Uri? image;
+
+  /// A link to open or an option to tap ([VatioButton.isReply]); null when the
+  /// card has none.
+  final VatioButton? button;
+
+  @override
+  bool operator ==(Object other) =>
+      other is VatioCard &&
+      other.title == title &&
+      other.text == text &&
+      other.image == image &&
+      other.button == button;
+
+  @override
+  int get hashCode => Object.hash(title, text, image, button);
+
+  @override
+  String toString() => 'VatioCard($title)';
 }
 
 /// What a [VatioConfirmation] is doing.
@@ -228,6 +325,56 @@ String _withoutLink(String text, String url) {
   }
   return lines.join('\n').replaceAll(RegExp(r'\n{3,}'), '\n\n').replaceAll(RegExp(r'[ \t]{2,}'), ' ').trim();
 }
+
+// What a model puts before a line of a list anyway: "1.", "-", "•", "a)", an
+// emoji.
+final _mark = RegExp(r'^\s*(?:(?:[-*•·–—]|\d{1,2}[.)]|[a-z][.)])\s+|[\p{So}\uFE0F\u200D]+\s*)',
+    caseSensitive: false, unicode: true);
+
+// A line as Vatio compares it with an option's title: without a list's mark,
+// bold or a closing period, in lower case.
+String _plainLine(String text) => _compatible(text)
+    .replaceAll(RegExp(r'\*\*|__|`'), '')
+    .replaceFirst(_mark, '')
+    .trim()
+    .replaceFirst(RegExp(r'[\s.,;!]+$'), '')
+    .replaceAll(RegExp(r' {2,}'), ' ')
+    .toLowerCase();
+
+// NFKC, as far as a line and a title need it to compare equal. Dart has no
+// Unicode normalization and this package takes no dependency for one, so this
+// folds what one of the two may carry and the other not: a non-breaking or
+// other wide space, a full-width letter or digit, "…", and an accent written
+// as a mark of its own after its letter (e + ´).
+String _compatible(String text) {
+  final runes = <int>[];
+  for (final rune in text.replaceAll(_wideSpace, ' ').replaceAll('…', '...').runes) {
+    final marks = _composed[rune];
+    final at = marks == null || runes.isEmpty ? -1 : marks.$1.indexOf(String.fromCharCode(runes.last));
+    if (marks != null && at >= 0) {
+      runes.last = marks.$2.codeUnitAt(at);
+    } else if (rune >= 0xFF01 && rune <= 0xFF5E) {
+      runes.add(rune - 0xFEE0);
+    } else {
+      runes.add(rune);
+    }
+  }
+  return String.fromCharCodes(runes);
+}
+
+// The spaces NFKC turns into a plain one.
+final _wideSpace = RegExp('[\u00A0\u2000-\u200A\u202F\u205F\u3000]');
+
+// Each combining accent, the letters it joins and the letters they make.
+const _composed = {
+  0x0300: ('AEIOUaeiou', 'ÀÈÌÒÙàèìòù'),
+  0x0301: ('AEIOUYaeiouy', 'ÁÉÍÓÚÝáéíóúý'),
+  0x0302: ('AEIOUaeiou', 'ÂÊÎÔÛâêîôû'),
+  0x0303: ('ANOano', 'ÃÑÕãñõ'),
+  0x0308: ('AEIOUaeiouy', 'ÄËÏÖÜäëïöüÿ'),
+  0x030A: ('Aa', 'Åå'),
+  0x0327: ('Cc', 'Çç'),
+};
 
 /// What a [VatioAttachment] is, for choosing how to draw it.
 enum VatioAttachmentKind { image, audio, video, file }
@@ -465,7 +612,9 @@ VatioMessage _messageFrom(_Json json) => VatioMessage(
       createdAt: _parseDate(json['occurred_at'] ?? json['created_at']),
       attachments: (json['attachments'] as List? ?? const []).cast<_Json>().map(_attachmentFrom).toList(),
       isMediaLabel: json['content_is_media_label'] as bool? ?? false,
-      buttons: (json['buttons'] as List? ?? const []).cast<_Json>().map(_buttonFrom).nonNulls.toList(),
+      buttons: (json['buttons'] as List? ?? const []).map(_buttonFrom).nonNulls.toList(),
+      cards: (json['cards'] as List? ?? const []).map(_cardFrom).nonNulls.toList(),
+      buttonId: json['button_id'] is String ? json['button_id'] as String : null,
       confirmation: _confirmationFrom(json['confirmation']),
     );
 
@@ -485,11 +634,38 @@ VatioConfirmation? _confirmationFrom(Object? raw) {
   );
 }
 
-VatioButton? _buttonFrom(_Json json) {
-  final title = json['title'] as String?;
-  final url = json['url'] as String?;
-  if (title == null || url == null) return null;
-  return VatioButton(type: json['type'] as String? ?? 'url', title: title, url: url);
+// Null without a title, or without what its type acts on (a link's url, an
+// option's id), so a button this version cannot use leaves its message or
+// card alone. A type it does not know passes through, to be skipped.
+VatioButton? _buttonFrom(Object? raw) {
+  if (raw is! _Json) return null;
+  final title = raw['title'];
+  final type = raw['type'] is String ? raw['type'] as String : 'url';
+  final url = raw['url'] is String ? raw['url'] as String : null;
+  final id = raw['id'] is String ? raw['id'] as String : null;
+  if (title is! String || (type == 'url' && url == null) || (type == 'reply' && (id == null || id.isEmpty))) {
+    return null;
+  }
+  return VatioButton(
+    type: type,
+    title: title,
+    url: url ?? '',
+    id: id,
+    description: raw['description'] is String ? raw['description'] as String : null,
+  );
+}
+
+// Null without a title. A button it cannot read leaves the card without one.
+VatioCard? _cardFrom(Object? raw) {
+  if (raw is! _Json) return null;
+  final title = raw['title'];
+  if (title is! String || title.trim().isEmpty) return null;
+  return VatioCard(
+    title: title,
+    text: raw['text'] is String ? raw['text'] as String : null,
+    image: raw['image'] is String ? Uri.tryParse(raw['image'] as String) : null,
+    button: _buttonFrom(raw['button']),
+  );
 }
 
 VatioAttachment _attachmentFrom(_Json json) => VatioAttachment(

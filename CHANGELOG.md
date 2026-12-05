@@ -1,3 +1,16 @@
+## 0.6.0
+
+- Options and cards from a tool. A `VatioButton` of type `reply` is an option
+  to tap (`isReply`, with its `id` and an optional `description`), and
+  `VatioChat.tap(button)` sends the visitor's tap on one: it shows as their
+  message at once, pending, like `send`, and throws `unknown_button` for an
+  option the latest replies do not offer. `VatioMessage.cards` lists the cards
+  a reply shows (`VatioCard`: `title`, `text`, `image`, `button`), and
+  `VatioMessage.buttonId` is the option's id on the visitor's message that was
+  a tap. `textWithoutButtons` also leaves out the lines that name an option or
+  a card. A url button's `url` stays a `String`, empty on an option. See
+  https://vatio.ai/docs/buttons#in-your-app.
+
 ## 0.5.0
 
 - A debug build (`flutter run`) sends `Vatio-Debug-Build: 1`, so it talks to
